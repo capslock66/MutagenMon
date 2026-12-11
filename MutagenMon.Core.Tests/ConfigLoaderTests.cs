@@ -22,6 +22,36 @@ public class ConfigLoaderTests
     }
 
     [Fact]
+    public void ParseErrorLineNumberCountsTheCommentLines()
+    {
+        // The comment lines are blanked, not removed: the missing comma after line 4 makes line 5 (1-based) invalid.
+        var text = "# comment 1\n# comment 2\n{\n  \"TrayTooltip\": \"A\"\n  \"MutagenPollPeriodMs\": 2000\n}\n";
+
+        var ex = Assert.ThrowsAny<System.Text.Json.JsonException>(() => ConfigLoader.Parse(text));
+
+        Assert.Equal(4, ex.LineNumber);
+    }
+
+    [Fact]
+    public void LoadErrorNamesTheFileAndTheOneBasedLine()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, "# comment\n{\n  \"TrayTooltip\": \"A\"\n  \"MutagenPollPeriodMs\": 2000\n}\n");
+
+            var ex = Assert.ThrowsAny<System.Text.Json.JsonException>(() => ConfigLoader.Load(path));
+
+            Assert.Contains(path, ex.Message);
+            Assert.Contains("line 4, byte 3", ex.Message);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void ParsesNestedStatusMaxLagAndAutoResolveRules()
     {
         var options = ConfigLoader.Parse("""

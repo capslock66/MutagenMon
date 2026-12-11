@@ -25,7 +25,37 @@ public static class ConfigLoader
         Converters = { new JsonStringEnumConverter() },
     };
 
-    public static MutagenMonOptions Load(string path) => Parse(File.ReadAllText(path));
+    /// <summary>Loads the file at <paramref name="path"/>. A syntax or type error is rethrown as a
+    /// <see cref="JsonException"/> (same type, so existing catch sites keep working) whose message names the file
+    /// and gives the 1-based line and byte position in that file (the position is a UTF-8 byte offset, which
+    /// differs from the character column when accented characters precede the error on the line).</summary>
+    public static MutagenMonOptions Load(string path)
+    {
+        try
+        {
+            return Parse(File.ReadAllText(path));
+        }
+        catch (JsonException ex)
+        {
+            throw DescribeJsonError(path, ex);
+        }
+    }
+
+    private static JsonException DescribeJsonError(string path, JsonException ex)
+    {
+        // The System.Text.Json message ends with " Path: ... | LineNumber: n | BytePositionInLine: n." where the
+        // numbers are 0-based: drop that tail, the position is reported 1-based below.
+        var reason = ex.Message;
+        var tailStart = reason.LastIndexOf(" Path: ", StringComparison.Ordinal);
+        if (tailStart >= 0)
+            reason = reason[..tailStart];
+
+        var position = ex.LineNumber is { } line && ex.BytePositionInLine is { } column
+            ? $", line {line + 1}, byte {column + 1}"
+            : "";
+        var jsonPath = string.IsNullOrEmpty(ex.Path) ? "" : $" (JSON path {ex.Path})";
+        return new JsonException($"Invalid configuration file '{path}'{position}: {reason}{jsonPath}", ex.Path, ex.LineNumber, ex.BytePositionInLine, ex);
+    }
 
     /// <summary>Explicit %USERPROFILE% expansion for
     /// <see cref="MutagenMonOptions.MutagenProfileDir"/>;
@@ -169,14 +199,16 @@ public static class ConfigLoader
         return existing.IsMatch(StripCommentLines(text));
     }
 
+    /// <summary>Blanks the whole-line <c>#</c> comments instead of removing them, so a parse error reports the
+    /// same line number as the file the user edits.</summary>
     private static string StripCommentLines(string text)
     {
         var sb = new StringBuilder(text.Length);
         foreach (var line in text.Replace("\r\n", "\n").Split('\n'))
         {
-            if (line.TrimStart().StartsWith('#'))
-                continue;
-            sb.Append(line).Append('\n');
+            if (!line.TrimStart().StartsWith('#'))
+                sb.Append(line);
+            sb.Append('\n');
         }
         return sb.ToString();
     }
