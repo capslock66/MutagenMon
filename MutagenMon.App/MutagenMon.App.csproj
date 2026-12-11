@@ -19,6 +19,14 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The app has no pen/touch input. Disabling the stylus stack prevents WPF
+         from lazily loading the native PenIMC_cor3.dll (on WM_TABLET_ADDED,
+         e.g. after resume from sleep), which crashed the app with a
+         DllNotFoundException when the runtime was updated while it was running. -->
+    <RuntimeHostConfigurationOption Include="Switch.System.Windows.Input.Stylus.DisableStylusAndTouchSupport" Value="true" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="H.NotifyIcon.Wpf" Version="2.4.1" />
     <PackageReference Include="MahApps.Metro.IconPacks.Material" Version="6.2.1" />
   </ItemGroup>
