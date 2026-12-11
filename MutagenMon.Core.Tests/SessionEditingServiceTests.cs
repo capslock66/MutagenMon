@@ -16,8 +16,11 @@ public class SessionEditingServiceTests
         public readonly List<string> CreatedRawCommands = new();
         public string? FailTerminationFor;
         public string? FailCreationContaining;
+        public string SyncListRaw = "";
+        public bool FailListing;
 
-        public override Task<string> GetSyncListRawAsync(CancellationToken cancellationToken) => Task.FromResult("");
+        public override Task<string> GetSyncListRawAsync(CancellationToken cancellationToken) =>
+            FailListing ? throw new InvalidOperationException("cannot list") : Task.FromResult(SyncListRaw);
 
         public override Task<string> GetSyncStatusDetailAsync(string sessionName, CancellationToken cancellationToken) => Task.FromResult("");
 
@@ -191,6 +194,74 @@ public class SessionEditingServiceTests
 
             Assert.Empty(cli.TerminatedSessions);
             Assert.Empty(File.ReadAllLines(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task DeleteReportsTheSessionGoneWhenTheTerminationSucceeded()
+    {
+        var path = CreateTempSessionsFile("mutagen sync create --name=a A B");
+        try
+        {
+            var service = new SessionEditingService(new FakeMutagenCliClient(), path, new CapturingLogger<SessionEditingService>());
+
+            Assert.True(await service.DeleteAsync("a", CancellationToken.None));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task DeleteReportsTheSessionGoneWhenTheTerminationFailedButItIsNoLongerListed()
+    {
+        var path = CreateTempSessionsFile("mutagen sync create --name=a A B");
+        try
+        {
+            var cli = new FakeMutagenCliClient { FailTerminationFor = "a", SyncListRaw = "Name: other\nIdentifier: sync_1\n" };
+            var service = new SessionEditingService(cli, path, new CapturingLogger<SessionEditingService>());
+
+            Assert.True(await service.DeleteAsync("a", CancellationToken.None));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task DeleteReportsTheSessionNotGoneWhenTheTerminationFailedAndItIsStillListed()
+    {
+        var path = CreateTempSessionsFile("mutagen sync create --name=a A B");
+        try
+        {
+            var cli = new FakeMutagenCliClient { FailTerminationFor = "a", SyncListRaw = "Name: a\nIdentifier: sync_1\n" };
+            var service = new SessionEditingService(cli, path, new CapturingLogger<SessionEditingService>());
+
+            Assert.False(await service.DeleteAsync("a", CancellationToken.None));
+            Assert.Empty(File.ReadAllLines(path)); // the line is removed anyway (FR-17.4)
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task DeleteReportsTheSessionNotGoneWhenTheTerminationFailedAndTheListingFails()
+    {
+        var path = CreateTempSessionsFile("mutagen sync create --name=a A B");
+        try
+        {
+            var cli = new FakeMutagenCliClient { FailTerminationFor = "a", FailListing = true };
+            var service = new SessionEditingService(cli, path, new CapturingLogger<SessionEditingService>());
+
+            Assert.False(await service.DeleteAsync("a", CancellationToken.None));
         }
         finally
         {

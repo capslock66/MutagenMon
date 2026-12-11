@@ -120,19 +120,44 @@ public sealed partial class SessionEditingService
     /// failure, same as Edit), then remove its line and its directive
     /// (FR-64.5). A failure removing the
     /// line here is not tolerated (FR-17.5) — it propagates so the caller
-    /// can show an error and must not drop the session from the grid.</summary>
-    public async Task DeleteAsync(string name, CancellationToken cancellationToken)
+    /// can show an error and must not drop the session from the grid.
+    /// Returns whether the session is known to be gone (FR-68.6): true when
+    /// the termination succeeded, or failed but Mutagen no longer lists the
+    /// session (already gone); false when it may still be running — the
+    /// caller must then not delete the session's folders, or Mutagen would
+    /// propagate the deletion to the other side.</summary>
+    public async Task<bool> DeleteAsync(string name, CancellationToken cancellationToken)
     {
+        bool sessionGone;
         try
         {
             await _cliClient.TerminateSessionAsync(name, cancellationToken);
+            sessionGone = true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "Failed to terminate session '{SessionName}' during Delete", name);
+            sessionGone = !await IsSessionListedAsync(name, cancellationToken);
         }
 
         RemoveSessionFromFile(_sessionsBatFilePath, name);
+        return sessionGone;
+    }
+
+    /// <summary>True when `mutagen sync list` reports <paramref name="name"/>, and also when the listing itself
+    /// fails: a session that cannot be shown to be gone is treated as still there.</summary>
+    public async Task<bool> IsSessionListedAsync(string name, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var listing = await _cliClient.GetSyncListRawAsync(cancellationToken);
+            return listing.Split('\n').Any(l_ => l_.Trim() == $"Name: {name}");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Could not list the sessions to check that '{SessionName}' is gone", name);
+            return true;
+        }
     }
 
     private bool IsDirectiveOnlyChange(string oldName, string newName, string newRawLine)
