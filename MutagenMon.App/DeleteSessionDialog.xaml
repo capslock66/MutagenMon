@@ -1,0 +1,30 @@
+<Window x:Class="MutagenMon.App.DeleteSessionDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Mutagen delete session" Width="520" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        ShowInTaskbar="False">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock x:Name="HeaderText" Grid.Row="0" TextWrapping="Wrap" FontSize="14" />
+
+        <!-- FR-68.2: what makes the folders risky to delete (conflicts, problems, session not in sync). -->
+        <StackPanel x:Name="WarningsPanel" Grid.Row="1" Margin="0,12,0,0" Visibility="Collapsed" />
+
+        <StackPanel Grid.Row="2" Margin="0,16,0,0">
+            <TextBlock Text="Also delete, permanently, the folder of:" />
+            <StackPanel x:Name="FoldersPanel" Margin="12,6,0,0" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+            <Button Content="Yes" Width="90" IsDefault="True" Click="OnYesClick" />
+            <Button Content="No" Width="90" Margin="8,0,0,0" IsCancel="True" Click="OnNoClick" />
+        </StackPanel>
+    </Grid>
+</Window>

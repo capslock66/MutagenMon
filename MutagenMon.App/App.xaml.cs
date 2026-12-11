@@ -65,6 +65,9 @@ public partial class App //: Application
     /// instead of stacking a duplicate.</summary>
     private readonly Dictionary<string, SyncStatusDetailWindow> _syncStatusWindows = new();
     private SessionMonitorService? _monitorService;
+
+    /// <summary>The latest poll, kept for the Delete dialog's warnings about a session that is not in sync (FR-68.2).</summary>
+    private MonitorSnapshot? _lastSnapshot;
     private SessionStateStore? _stateStore;
     private ConflictResolutionService? _conflictResolutionService;
     private ILogger<ConflictResolutionController>? _conflictResolutionControllerLogger;
@@ -627,6 +630,7 @@ public partial class App //: Application
     /// disturb the view when nothing actually changed.</summary>
     private void OnPolled(MonitorSnapshot snapshot, TrayIconState state)
     {
+        _lastSnapshot = snapshot;
         if (_statusWindow is { IsVisible: true })
             _statusWindow.UpdateContent(snapshot, _sessionNames, _trayIconController?.IsReloadInProgress ?? false);
     }
@@ -1161,25 +1165,41 @@ public partial class App //: Application
         }
     }
 
-    /// <summary>Handles a row's Delete icon (FR-17.3/FR-17.4). If removing
-    /// the line fails (FR-17.5), <see cref="ReloadConfig"/> is deliberately
-    /// NOT called — the grid keeps showing the session exactly as it was,
-    /// rather than risk it looking deleted when the file removal didn't
-    /// actually happen.</summary>
+    /// <summary>Handles a row's Delete icon (FR-17.3/FR-17.4, FR-68). The dialog also offers to delete the alpha
+    /// and/or the beta folder; ticking one asks for a second, warning confirmation naming the folders. The session
+    /// is terminated and removed first and the folders are deleted afterwards, so a folder is never deleted under a
+    /// running session (Mutagen would propagate it to the other side). If removing the line fails (FR-17.5),
+    /// <see cref="ReloadConfig"/> is deliberately NOT called — the grid keeps showing the session exactly as it
+    /// was, rather than risk it looking deleted when the file removal didn't actually happen — and no folder is
+    /// deleted.</summary>
     private async void OnDeleteSessionRequested(object? sender, string name)
     {
         if (_sessionEditingService is null || _statusWindow is null || _logger is null)
             return;
 
-        if (!GenericMessageDialog.ShowConfirm(
-                _statusWindow, _logger, "Mutagen delete session", $"Delete session {name} ?", okLabel: "Yes", cancelLabel: "No"))
+        // The last definition wins on a duplicate name (FR-1.2), like for Edit and Delete.
+        var definition = _sessionDefinitions.LastOrDefault(d_ => d_.Name == name);
+        // The other definitions, the earlier lines of a duplicate name included: a folder they share with this session
+        // cannot be deleted (FR-68.3). The folder checks touch the disk (a network share can be slow): off the UI thread.
+        var otherSessions = _sessionDefinitions.Where(d_ => !ReferenceEquals(d_, definition)).ToList();
+        var choices = await Task.Run(() => SessionFolderDeletion.Describe(definition?.RawCreateCommand ?? "", otherSessions));
+        // Before the first poll there is no snapshot: the session is then "not reported", which warns as well.
+        var warnings = choices.Any(c_ => c_.CanDelete)
+            ? SessionFolderDeletion.SyncStateWarnings(_lastSnapshot?.SessionStatuses.GetValueOrDefault(name))
+            : [];
+
+        var foldersToDelete = DeleteSessionDialog.Show(_statusWindow, _logger, name, choices, warnings);
+        if (foldersToDelete is null)
             return;
 
+        if (foldersToDelete.Count > 0 && !ConfirmFolderDeletion(foldersToDelete))
+            return;
+
+        bool sessionGone;
         try
         {
-            await _sessionEditingService.DeleteAsync(name, CancellationToken.None);
+            sessionGone = await _sessionEditingService.DeleteAsync(name, CancellationToken.None);
             _logger.LogInformation("Session deleted: {Name}", name);
-            ReloadConfig();
         }
         catch (Exception ex)
         {
@@ -1187,7 +1207,102 @@ public partial class App //: Application
             MessageBox.Show(
                 _statusWindow, $"MutagenMon could not delete session '{name}':\n\n{ex.Message}",
                 "MutagenMon", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
         }
+
+        ReloadConfig();
+
+        if (foldersToDelete.Count == 0)
+            return;
+
+        // FR-68.6: while Mutagen may still run the session, deleting a folder would be propagated to the other side.
+        // The monitor may also have recreated it since the termination (FR-13): look once more before deleting.
+        if (!sessionGone || await _sessionEditingService.IsSessionListedAsync(name, CancellationToken.None))
+        {
+            _logger.LogWarning("Session '{Name}' may still be running: its folders were not deleted", name);
+            MessageBox.Show(
+                _statusWindow,
+                $"Session '{name}' was removed from the sessions file, but Mutagen could not confirm that it stopped, so "
+                + "its folders were NOT deleted (Mutagen could propagate the deletion to the other side). "
+                + "Stop it with 'mutagen sync terminate', then delete the folders yourself.",
+                "MutagenMon", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        await DeleteSessionFoldersAsync(name, foldersToDelete);
+    }
+
+    /// <summary>FR-68.5: the confirmation shown when a folder is ticked — a warning (yellow triangle) that names
+    /// each folder, with No as the default answer.</summary>
+    private bool ConfirmFolderDeletion(IReadOnlyList<SessionFolderChoice> folders)
+    {
+        var list = string.Join("\n", folders.Select(f_ => $"  • {f_.Side}: {f_.Endpoint.Url}"));
+        var answer = MessageBox.Show(
+            _statusWindow,
+            $"These folders will be PERMANENTLY deleted, with everything they contain:\n\n{list}\n\n"
+            + "They do not go to the Recycle Bin and this cannot be undone. Continue?",
+            "MutagenMon: delete folders", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        _logger?.LogInformation("User action: folder deletion confirmation answered {Answer}", answer);
+        return answer == MessageBoxResult.Yes;
+    }
+
+    /// <summary>FR-68.4/FR-68.6: deletes the chosen folders once the session is gone. The session stays deleted
+    /// whatever happens here: a refusal or a failure for one folder does not stop the other, and all are reported
+    /// together in one error dialog.</summary>
+    private async Task DeleteSessionFoldersAsync(string sessionName, IReadOnlyList<SessionFolderChoice> folders)
+    {
+        if (_options is null || _host is null || _statusWindow is null || _logger is null)
+        {
+            _logger?.LogWarning("The folders of session '{Session}' were not deleted: the application is shutting down", sessionName);
+            return;
+        }
+
+        // The sessions file may have changed since the dialog was built (an external edit): check the overlap with the
+        // other sessions again, on the file as it is now. A file that cannot be read means nothing is deleted.
+        IReadOnlyList<SessionDefinition> remainingSessions;
+        try
+        {
+            remainingSessions = SessionDefinitionLoader.ParseFile(ResolveSessionsPath()).Sessions;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogError(ex, "The folders of session '{Session}' were not deleted: the sessions file could not be read", sessionName);
+            MessageBox.Show(
+                _statusWindow,
+                $"Session '{sessionName}' was deleted, but its folders were NOT deleted: the sessions file could not be read to check that no other session uses them:\n\n{ex.Message}",
+                "MutagenMon", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        var purger = new EndpointPurger(Options.Create(_options), _host.Services.GetRequiredService<ILogger<EndpointPurger>>());
+        var failures = new List<string>();
+        foreach (var folder in folders)
+        {
+            if (SessionFolderDeletion.FindOverlappingSession(folder.Endpoint, remainingSessions) is { } sharedWith)
+            {
+                failures.Add($"{folder.Side} ({folder.Endpoint.Url}):\n  it overlaps a folder of the session '{sharedWith}'");
+                continue;
+            }
+
+            try
+            {
+                var result = await purger.DeleteRootAsync(folder.Endpoint, CancellationToken.None);
+                _logger.LogInformation(
+                    "Folder deleted with session '{Session}': {Side} {Url} (resolved to {Root})",
+                    sessionName, folder.Side, folder.Endpoint.Url, result.ResolvedRoot);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to delete the {Side} folder '{Url}' of session '{Session}'", folder.Side, folder.Endpoint.Url, sessionName);
+                failures.Add($"{folder.Side} ({folder.Endpoint.Url}):\n  {ex.Message}");
+            }
+        }
+
+        if (failures.Count > 0)
+            MessageBox.Show(
+                _statusWindow,
+                $"Session '{sessionName}' was deleted, but MutagenMon could not delete:\n\n{string.Join("\n\n", failures)}",
+                "MutagenMon", MessageBoxButton.OK, MessageBoxImage.Error);
     }
 
     private void OnPauseResumeSessionRequested(object? sender, (string Name, bool Pause) request) =>
