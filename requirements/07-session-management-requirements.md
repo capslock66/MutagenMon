@@ -108,7 +108,8 @@ the design discussion that produced this document.
   `"Delete session <name> ?"`, two buttons **Yes** and **No** (both
   simply close the dialog). Declining (**No**) leaves everything
   unchanged. The dialog does not need to spell out that this also
-  terminates the running session (FR-17.4) — implied by "delete".
+  terminates the running session (FR-17.4) — implied by "delete". The dialog
+  also offers to delete the folders of the session (FR-68).
 - FR-17.4: Confirmed delete MUST, immediately **(confirmed: immediate
   apply)**:
   1. Request termination of the running session
@@ -511,6 +512,89 @@ the design discussion that produced this document.
 - FR-67.5: Known limitation: a paused session is not classified by the status
   state machine (FR-3), which leaves its previous code untouched, so the tray
   icon does not change because of a pause.
+
+## FR-68 — Delete the folders together with a session
+
+- FR-68.1: The Delete confirmation (FR-17.3) gains two checkboxes, one per side
+  of the session — **Alpha: <url>** and **Beta: <url>** — under the text
+  "Also delete, permanently, the folder of:". Both are **unchecked by default**.
+  The folders are read from the session's line in `mutagen-create.bat` (FR-1.1),
+  so they are known even when the session is not running. Alpha and beta are
+  symmetric (Mutagen sessions are bidirectional): no side is called "source" or
+  "destination", whatever the sync mode and whichever side is local. The two
+  sides may both be local, both remote, or one of each. Answering **No** changes
+  nothing, whatever the checkboxes.
+- FR-68.2: When at least one folder can be deleted (FR-68.3) and the session is
+  not known to be in sync, the dialog shows a warning line (⚠) for each reason,
+  because the folder to delete may then hold the only copy of some files: the
+  session has unresolved conflicts; it reports problems; its status is not
+  "Watching for changes"; Mutagen does not report it at all (it may not be
+  running). The warnings do not block anything.
+- FR-68.3: A side whose checkbox cannot be offered is **disabled**, with
+  "Cannot delete: <reason>" below it. The static guard, which needs no server
+  call, refuses:
+  - an endpoint that is not a local folder or an `[user@]host:path` SSH endpoint
+    (for example `docker://...`, as FR-59.1);
+  - a local path that is empty, relative, contains an undefined environment
+    variable, does not exist, or is a symbolic link or a junction;
+  - a local filesystem root, the user's profile folder or one of its parents, the
+    Windows, Program Files and ProgramData folders (or a parent of them), and the
+    folder MutagenMon runs from (or a parent of it), because deleting any of
+    them would delete the application's own data;
+  - a remote path that names the home folder of the SSH account (`~`, `.`, an
+    empty path) or a parent (`..`), a top-level folder of the server (`/data`),
+    or that contains a line break;
+  - a local path written in a form the guard cannot compare safely: a device
+    path (`\\?\...`), a stream suffix (`C:\...::$INDEX_ALLOCATION`), a UNC path
+    to this machine (`\\localhost\C$\...`), or an 8.3 short name (`PROGRA~1`);
+  - a folder that is the same as, contains, or lies inside a folder of **another**
+    session of the sessions file (a duplicate name included): that other session
+    would see the deletion and propagate it to its own other side. The reason
+    names that session. The comparison is conservative (refusing too much is
+    acceptable, missing an overlap is not): local folders are compared as written
+    and as physical paths; SSH folders are compared on the same host (user name
+    and case ignored), by path segments, with `.` dropped (`sources/x`,
+    `~/sources/x` and `./sources/x` are the same); a path with `..` cannot be
+    compared and counts as an overlap; a home-relative path against an absolute
+    one counts as an overlap as soon as the absolute path has a run that matches
+    the start of the relative one. The check is made again, on the sessions file
+    as it is then, just before each folder is deleted;
+  - a folder that cannot be inspected (access denied, I/O error): refused rather
+    than guessed.
+  A link or junction in a parent folder is resolved, chain included, and the guard
+  and the deletion use the resulting physical path (a link as the folder itself is
+  refused). A drive created with `subst` is not resolved: known limitation.
+- FR-68.4: The deletion removes the folder itself with all its content. A local
+  folder is deleted entry by entry (links are removed, never followed;
+  read-only entries do not block). A remote folder is deleted over SSH, with the
+  same invocation as FR-59: `ssh -tt -- <host> <command>`, every path quoted for
+  the POSIX shell, bounded by `ScriptTimeoutSeconds`. The server first resolves,
+  in one call, the physical absolute path of the folder (`cd -P ... && pwd -P`)
+  and the physical home folder of the account; the guard is applied again on
+  these: the folder must not be `/`, a top-level folder, the home folder or a
+  parent of it. Only then `find '<root>' -xdev -delete` runs (it does not cross
+  into other filesystems). A server that is not POSIX is refused.
+  The folders go to neither the Recycle Bin nor any trash: the deletion is
+  permanent.
+- FR-68.5: When at least one checkbox is ticked, answering **Yes** opens a second
+  confirmation with a **warning icon** (yellow triangle), titled "MutagenMon:
+  delete folders", that lists each folder to delete ("Alpha: <url>") and says
+  that the deletion is permanent. Its default answer is **No**; declining it
+  cancels the whole deletion (the session is kept). With no checkbox ticked,
+  there is no second confirmation and the deletion is exactly FR-17.4.
+- FR-68.6: Order of the steps after the confirmations: first FR-17.4 (terminate
+  the session, remove its line and its directive), then the folders. The session
+  must be gone before a folder is deleted: otherwise Mutagen would see the
+  deletion and propagate it to the other side. If FR-17.4 fails (FR-17.5), no
+  folder is deleted. The same holds when the termination failed (tolerated by
+  FR-17.4) and `mutagen sync list` still reports the session, or cannot be
+  read: the line is removed, no folder is deleted, and a warning dialog says
+  so. The listing is read once more just before the folders are deleted, in case
+  the monitor recreated the session (FR-13) in the meantime. A failure on one folder (refused by the server-side guard,
+  SSH error, timeout) does not undo the session deletion and does not stop the
+  other folder: all failures are reported together in one error dialog ("Session
+  '<name>' was deleted, but MutagenMon could not delete: ...") and logged. Each
+  deleted folder is logged with its resolved path.
 
 ## Design: Add/Edit window layout (superseded — see FR-19.3)
 

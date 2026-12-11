@@ -2267,6 +2267,87 @@ blank line.
 * Click **Stop sessions** and **Start sessions**: they behave as
   before, independent of the pause state.
 
+## FR-68 — Delete the folders together with a session
+
+**These tests delete folders.** Use throw-away sessions on test folders only.
+
+**UT-68.1 — No checkbox: same as before (FR-68.1, FR-68.5)** 📋
+
+* Create a session between a local test folder and an SSH test folder. Click its
+  trash icon. The dialog shows two unchecked checkboxes, "Alpha: <url>" and
+  "Beta: <url>", and **Yes** / **No**.
+* Click **Yes** without ticking anything: the session disappears, no second
+  dialog is shown, and both folders are still there.
+* Recreate the session, click the trash icon, tick a box, click **No**: nothing
+  changes (session kept, both folders kept).
+
+**UT-68.2 — Delete the local side (FR-68.4, FR-68.5, FR-68.6)** 📋
+
+* In the folder, put files, sub-folders and a read-only file. Delete the
+  session ticking only the local side and click **Yes**: a warning dialog with a
+  yellow triangle lists "<Side>: <local path>" and says the deletion is permanent,
+  with **No** as default.
+* Click **No**: the session is still in the grid, the folder is intact.
+* Redo and click **Yes**: the session disappears, the local folder no longer
+  exists, the remote folder is intact. The log has the "Folder deleted with
+  session" line with the resolved path.
+
+**UT-68.3 — Delete the remote side (FR-68.4, FR-68.6)** 📋
+
+* Same with the SSH side ticked (path relative to the home, like
+  `robbie:sources/temp`): the remote folder is gone (check with `ls` over ssh),
+  the local one is intact. The log gives the resolved absolute path.
+* With both boxes ticked, both folders are gone and the dialog of FR-68.5 lists
+  both.
+* A session whose two sides are local folders: both boxes are offered and work
+  the same.
+* Which side is local does not matter: a session with the SSH folder as alpha
+  and the local folder as beta offers the same two boxes.
+
+**UT-68.4 — Sides that cannot be deleted (FR-68.3)** 📋
+
+* Sessions on: a local folder that does not exist; your user folder; the drive
+  root; the folder MutagenMon runs from; `robbie:~`; `robbie:/data`; a
+  `docker://` endpoint. In each case the box of that side is disabled, with a
+  "Cannot delete: ..." line. The other side stays available. (Do not run these
+  sessions: they only need to appear in the file.)
+
+**UT-68.4b — Folder shared with another session (FR-68.3)** 📋
+
+* Two sessions use the same local folder (for example `C:\work` synchronized with
+  two different servers), or one uses a folder inside the other's. Delete one of
+  them: the box of the shared side is disabled with "Cannot delete: it overlaps a
+  folder of the session '<other>'", the other side stays available.
+* On Windows: a junction `C:\j` pointing at `C:\Users`, session folder
+  `C:\j\<you>`: refused ("your user folder"). `C:\Users\<SHORT~1>` (8.3 name)
+  and `\\localhost\C$\Users\<you>`: refused.
+
+**UT-68.5 — Warnings about a session not in sync (FR-68.2)** 📋
+
+* With a session that has an unresolved conflict, click its trash icon: a ⚠ line
+  says the session has unresolved conflicts. Same with a paused or stopped
+  session (status not "Watching for changes"), and with a session that Mutagen
+  does not report.
+* With a session that "Watches for changes" and has no conflict: no warning.
+* When both boxes are disabled: no warning is shown.
+
+**UT-68.6 — Session that cannot be terminated keeps its folders (FR-68.6)** 📋
+
+* Stop the Mutagen daemon's access (for example set `MutagenPath` to a wrong
+  value so `terminate` and `sync list` both fail), tick a box and confirm both
+  dialogs: the session line is removed, but a warning dialog says the folders
+  were NOT deleted, and both folders are intact.
+
+**UT-68.7 — Failures are reported without undoing the deletion (FR-68.4, FR-68.6)** 📋
+
+* Make the SSH host unreachable, tick both boxes, confirm: the session is
+  deleted, the local folder is deleted, and an error dialog says "Session
+  '<name>' was deleted, but MutagenMon could not delete:" followed by the remote
+  side and the reason.
+* Symbolic link to your home folder on the server, used as the remote folder:
+  the deletion of that side is refused ("home folder of the SSH account") and
+  nothing is deleted there.
+
 ## FR-59/FR-60/FR-61/FR-62 — Resolving a halted session (manual action, automatic fix, notifications)
 
 Specified in [12-halted-sessions-requirements.md](12-halted-sessions-requirements.md).
