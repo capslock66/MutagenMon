@@ -23,6 +23,9 @@ connexion. Il a été testé sous Linux avec un serveur MCP simulé seulement, p
 sous Windows avec EA. MutagenMon s'exécute déjà dans la session interactive du
 développeur dès l'ouverture de session, ce qu'exige l'accès à l'instance EA
 ouverte ; il peut donc héberger ce relais et l'étendre à plusieurs serveurs MCP.
+Le tunnel a besoin de sa propre connexion SSH parce que Claude Desktop
+[désactive le transfert de port](https://code.claude.com/docs/en/desktop-ssh) sur
+celle qu'il ouvre.
 
 ## Architecture
 
@@ -167,23 +170,108 @@ Claude Code ── "delphi" ─┘                   └─ relais ── autre 
 - FR-74.4 : Aucun identifiant secret n'est stocké (NFR-9). La clé SSH est
   fournie par `ssh-agent` ou n'a pas de phrase secrète.
 
-## Configuration du serveur distant (manuelle, hors MutagenMon)
+## Configuration du serveur Linux (manuelle, hors MutagenMon)
 
-- `socat` installé ; `sshd` avec `AllowStreamLocalForwarding yes` et
-  `StreamLocalBindUnlink yes`.
-- Un compte Linux par développeur, et un dossier de socket en mode `700`.
-- Une entrée par serveur MCP dans `~/.claude.json`, par exemple :
+### Une fois par serveur, par un administrateur
+
+- Installer `socat` : `sudo apt install socat`.
+- Créer `/etc/ssh/sshd_config.d/mcp-bridge.conf` ; la seconde ligne permet à
+  `sshd` de remplacer un socket laissé par une connexion interrompue :
+
+  ```
+  AllowStreamLocalForwarding yes
+  StreamLocalBindUnlink yes
+  ```
+
+- Vérifier et recharger : `sudo sshd -t && sudo systemctl reload ssh`.
+
+### Une fois par développeur
+
+- Un compte Linux par développeur : avec un compte partagé, le dernier PC
+  connecté prend le socket.
+- Créer le dossier du socket de `RemoteSocket` :
+  `mkdir -p ~/.ea-mcp && chmod 700 ~/.ea-mcp`.
+- Ajouter la clé SSH publique du PC à `~/.ssh/authorized_keys`.
+- Fusionner une entrée par serveur MCP dans `mcpServers` de `~/.claude.json`,
+  sans écraser le fichier. Les entrées ne diffèrent que par leur clé et le nom
+  envoyé :
 
   ```json
-  "ea": {
-    "type": "stdio",
-    "command": "sh",
-    "args": ["-c", "{ echo ea; cat; } | socat - UNIX-CONNECT:$HOME/.ea-mcp/bridge.sock"]
+  {
+    "mcpServers": {
+      "ea": {
+        "type": "stdio",
+        "command": "sh",
+        "args": ["-c", "{ echo ea; cat; } | socat - UNIX-CONNECT:$HOME/.ea-mcp/bridge.sock"]
+      }
+    }
   }
   ```
 
   L'entrée du prototype, qui n'envoie pas de nom de serveur MCP, n'est pas
   compatible.
+
+### Vérification, dans cet ordre
+
+1. `ls -l ~/.ea-mcp` liste `bridge.sock` avec les droits `srw-------`.
+2. [`bash smoke-test.sh ea`](mcp-bridge/smoke-test.sh) se termine par `PASSED`.
+   Il envoie le nom du serveur, puis `initialize` et `tools/list`, sans Claude
+   Code.
+3. Dans Claude Code, `/mcp` liste `ea` comme connecté.
+4. Une question sur le modèle (« List the root packages of the open EA model »)
+   renvoie le contenu affiché par EA.
+
+### Dépannage
+
+| Symptôme | Cause probable | Action |
+|---|---|---|
+| `No such file or directory` sur `bridge.sock` | Le tunnel n'a jamais été ouvert | Consulter l'onglet « MCP » sur le PC |
+| `Connection refused` sur `bridge.sock` | Le tunnel est fermé, le socket est resté | Relancer le tunnel sur le PC |
+| La connexion se ferme aussitôt | Nom inconnu ou désactivé, ou serveur MCP qui ne peut pas démarrer | Lire le journal de MutagenMon |
+| `ea` est déconnecté après une veille du PC | La connexion a été perdue avec le tunnel | Reconnecter avec `/mcp` (à vérifier pendant le pilote) |
+| Les outils EA expirent | EA est fermé ou affiche une boîte de dialogue | Ouvrir le modèle, fermer la boîte |
+
+## Configuration du PC du développeur (manuelle, hors MutagenMon)
+
+### Enterprise Architect
+
+- L'édition 32 bits d'EA pour les modèles `.eapx` : l'édition 64 bits (16.0 et
+  suivantes) ne sait pas les ouvrir, l'alternative étant une migration en
+  `.qea`. Le build 1721 n'est pas pris en charge par le complément MCP.
+- .NET Desktop Runtime 10 (vraisemblablement x86 avec EA 32 bits, à confirmer
+  pendant le pilote).
+- `MCP_EA_x86.msi` de [Sparx Systems Japan](https://www.sparxsystems.jp/en/MCP/) ;
+  `MCP_EA_x64.msi` avec EA 64 bits et un modèle `.qea`.
+- L'entrée correspondante de `McpServers` :
+
+  ```json
+  {
+    "Name": "ea",
+    "Exe": "C:\\Program Files (x86)\\Sparx Systems\\EA\\MCP_Server\\MCP3.exe",
+    "Arguments": "-setTimeout 60"
+  }
+  ```
+
+- EA est ouvert sur le modèle, en une seule instance : l'éditeur ne précise pas
+  quelle instance répond. MutagenMon ne s'exécute pas avec élévation.
+
+### SSH
+
+- La clé est chargée dans le service `ssh-agent` de Windows, ou n'a pas de
+  phrase secrète.
+- `ssh <Host>` a été lancé une fois à la main et la clé d'hôte vérifiée avant
+  d'être acceptée.
+- L'entrée `~/.ssh/config` de `Host` ne déclare aucun transfert (`LocalForward`,
+  `RemoteForward`, `DynamicForward`) : il s'ajouterait à celui du tunnel et,
+  avec `ExitOnForwardFailure=yes`, pourrait faire sortir `ssh`.
+
+### Migration depuis le prototype
+
+- Arrêter `ea-mcp.ps1` et supprimer sa tâche :
+  `Unregister-ScheduledTask -TaskName ea-mcp`.
+- Ne pas utiliser l'entrée `robbie-ea` comme `Host` : elle déclare un
+  `RemoteForward`.
+- Remplacer l'entrée `ea` de `~/.claude.json` sur le serveur.
 
 ## Notes de sécurité
 
@@ -195,6 +283,14 @@ Claude Code ── "delphi" ─┘                   └─ relais ── autre 
 - Un serveur MCP qui compile des projets peut exécuter du code sur le PC (événements
   de compilation). Un tel serveur MCP doit se limiter à des dossiers de projets
   connus.
+- Le serveur MCP EA est en lecture seule par défaut. `-enableEdit` n'est ajouté
+  à `Arguments` qu'après une sauvegarde du modèle. `-enableDelete` n'est jamais
+  utilisé : lors d'un essai de l'éditeur, une demande de suppression de valeurs
+  étiquetées a supprimé le package entier.
+- Le contenu du modèle demandé par Claude est envoyé au service d'IA, comme tout
+  autre contexte.
+- Les serveurs MCP stdio s'exécutent hors du bac à sable Bash de Claude Code :
+  `socat` a les droits normaux du développeur sur le serveur Linux.
 
 ## Hors périmètre
 
