@@ -83,7 +83,7 @@ Lève les quatre hypothèses des requirements avant tout code produit.
 | Un seul tunnel SSH, nom du serveur MCP sur la première ligne de chaque connexion | Un seul port ; ajouter un serveur MCP ne coupe pas le tunnel (convenu avec le développeur) |
 | Connexions parallèles, un processus chacune | EA et une future compilation Delphi ne doivent pas se bloquer |
 | La licence Sparx n'est pas un point ouvert | Appréciation du développeur : chacun interroge son propre EA depuis sa propre session |
-| MutagenMon passe lui-même `-R` | Aucune entrée `~/.ssh/config` à maintenir (proposé, à confirmer) |
+| MutagenMon passe lui-même `-R` | Aucune entrée `~/.ssh/config` à maintenir (confirmé par le développeur) |
 | L'icône de la zone de notification n'est pas touchée ; y refléter l'état du pont reste un point ouvert | Elle signifie l'état de synchronisation ; à décider plus tard, éventuellement comme bonus en fin de développement (FR-73.4) |
 | Le périmètre comprend la liste des serveurs MCP (`McpServers`) et son éditeur | Plusieurs serveurs MCP sont prévus (confirmé par le développeur) |
 | Le serveur MCP Delphi est hors périmètre | Il sera écrit plus tard par le développeur |
