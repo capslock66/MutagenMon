@@ -290,7 +290,14 @@ Claude Code ── "delphi" ─┘                   └─ relais ── autre 
 - Le contenu du modèle demandé par Claude est envoyé au service d'IA, comme tout
   autre contexte.
 - Les serveurs MCP stdio s'exécutent hors du bac à sable Bash de Claude Code :
-  `socat` a les droits normaux du développeur sur le serveur Linux.
+  `socat` a les droits normaux du développeur sur le serveur Linux. Sa ligne de
+  commande est fixée dans `~/.claude.json` : Claude n'atteint donc que les outils
+  du serveur MCP. Sur le serveur Linux :
+  - ne pas activer `sandbox.network.allowAllUnixSockets`, qui permettrait à Bash
+    de se connecter directement au socket, en contournant les permissions des
+    outils MCP ;
+  - refuser à Claude toute écriture de `~/.claude.json`, où la commande pourrait
+    être remplacée par une autre exécutée hors du bac à sable.
 
 ## Hors périmètre
 

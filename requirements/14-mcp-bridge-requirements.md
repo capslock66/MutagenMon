@@ -274,7 +274,13 @@ Claude Code ── "delphi" ─┘                   └─ relay ── another
 - The model content that Claude requests is sent to the AI service, like any
   other context.
 - MCP stdio servers run outside the Claude Code Bash sandbox: `socat` has the
-  developer's normal rights on the Linux server.
+  developer's normal rights on the Linux server. Its command line is fixed in
+  `~/.claude.json`, so Claude only reaches the tools of the MCP server. On the
+  Linux server:
+  - do not enable `sandbox.network.allowAllUnixSockets`, which would let Bash
+    connect to the socket directly, bypassing the MCP tool permissions;
+  - deny Claude any write to `~/.claude.json`, where the command could be
+    replaced by another one running outside the sandbox.
 
 ## Out of scope
 
